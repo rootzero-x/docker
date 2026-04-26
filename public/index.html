@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Web Terminal (Alpine)</title>
+    <title>Web Terminal (Alpine Linux)</title>
     <!-- Xterm.js kutubxonasini ulash -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
     <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
@@ -14,37 +14,64 @@
             margin: 0; 
             padding: 0; 
             height: 100%; 
-            background-color: #000; 
+            background: radial-gradient(circle at center, #1a1a1a 0%, #000000 100%);
             color: #fff; 
             display: flex;
             flex-direction: column;
-            font-family: Arial, sans-serif;
-        }
-        #header {
-            padding: 10px 20px;
-            background-color: #1a1a1a;
-            border-bottom: 2px solid #333;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-        #header h3 {
-            margin: 0;
-            font-size: 18px;
-            color: #ccc;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
         #terminal-container { 
             flex-grow: 1;
-            padding: 10px;
+            margin: 20px;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(10px);
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.8);
             overflow: hidden;
-            background-color: #000;
+        }
+        .xterm-viewport::-webkit-scrollbar {
+            width: 8px;
+        }
+        .xterm-viewport::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .xterm-viewport::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 4px;
+        }
+        .header {
+            padding: 20px 40px;
+            background: rgba(0, 0, 0, 0.3);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #4caf50;
+            margin-right: 10px;
+            box-shadow: 0 0 10px #4caf50;
+        }
+        .logo {
+            font-weight: 700;
+            font-size: 1.2rem;
+            letter-spacing: -0.5px;
+            color: #fff;
         }
     </style>
 </head>
 <body>
-    <div id="header">
-        <h3>Xavfsiz O'quv Terminali (Alpine Linux)</h3>
-        <span id="status" style="color: yellow; font-weight: bold; font-size: 14px;">Ulanilmoqda...</span>
+    <div class="header">
+        <div class="logo">ROOTZERO <span style="color: #4caf50; font-weight: 300;">TERMINAL</span></div>
+        <div style="display: flex; align-items: center;">
+            <div class="status-dot" id="status-dot"></div>
+            <div id="status-text" style="font-size: 0.8rem; opacity: 0.7;">System Active</div>
+        </div>
     </div>
     <div id="terminal-container"></div>
 
@@ -52,7 +79,22 @@
         // Terminalni ini qilish
         const term = new Terminal({
             cursorBlink: true,
-            theme: { background: '#000000', foreground: '#cfcfcf' }
+            fontSize: 14,
+            fontFamily: '"Fira Code", monospace',
+            theme: { 
+                background: 'transparent', 
+                foreground: '#ffffff',
+                cursor: '#4caf50',
+                selectionBackground: 'rgba(255, 255, 255, 0.3)',
+                black: '#000000',
+                red: '#ff5555',
+                green: '#50fa7b',
+                yellow: '#f1fa8c',
+                blue: '#bd93f9',
+                magenta: '#ff79c6',
+                cyan: '#8be9fd',
+                white: '#bfbfbf'
+            }
         });
         
         // Ekranga moslash uchun FitAddon init qilish
@@ -62,18 +104,24 @@
         term.open(document.getElementById('terminal-container'));
         fitAddon.fit();
 
-        term.write('Server bilan ulanish kutilmoqda...\r\n');
+        term.write('\x1b[32m[SYSTEM]\x1b[0m Server bilan ulanish kutilmoqda...\r\n');
 
         // Web socket manzilini olish
         const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
         const ws = new WebSocket(protocol + window.location.host);
 
-        const statusEl = document.getElementById('status');
+        const statusDot = document.getElementById('status-dot');
+        const statusText = document.getElementById('status-text');
 
         ws.onopen = () => {
-            statusEl.textContent = 'ULANDI';
-            statusEl.style.color = '#00ff00';
-            term.write('\r\nUlanish muvaffaqiyatli! Web Terminal yuklanmoqda...\r\n\r\n');
+            term.write('\x1b[32m[OK]\x1b[0m Ulanish muvaffaqiyatli! Web Terminal yuklanmoqda...\r\n\r\n');
+            statusDot.style.background = '#4caf50';
+            statusDot.style.boxShadow = '0 0 10px #4caf50';
+            statusText.innerText = 'Connected';
+
+            // Dastlabki o'lchamni yuborish
+            const dims = { cols: term.cols, rows: term.rows };
+            ws.send(JSON.stringify({ resize: dims }));
         };
 
         // Yozilgan xarflarni WebSocket orqali Backendga yuborish
@@ -95,19 +143,22 @@
         };
 
         ws.onclose = () => {
-            statusEl.textContent = 'UZILDI';
-            statusEl.style.color = 'red';
-            term.write('\r\nUlanish yopildi. Iltimos saytni yangilang.\r\n');
+            term.write('\r\n\x1b[31m[CLOSED]\x1b[0m Ulanish yopildi. Iltimos saytni yangilang.\r\n');
+            statusDot.style.background = '#ff5555';
+            statusDot.style.boxShadow = '0 0 10px #ff5555';
+            statusText.innerText = 'Disconnected';
         };
 
         ws.onerror = (error) => {
-            statusEl.textContent = 'XATOLIK';
-            statusEl.style.color = 'red';
+            // Xatolik yuz berdi
         };
 
         // Oyna hajmi o'zgarganda terminalni ham to'g'irlash
         window.addEventListener('resize', () => {
             fitAddon.fit();
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ resize: { cols: term.cols, rows: term.rows } }));
+            }
         });
     </script>
 </body>

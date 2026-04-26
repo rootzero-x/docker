@@ -8,21 +8,34 @@ const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
-// dockerode ulanish sozlamalari (VPS da qanaqa bo'lsa shunday qoladi, linux uchun odatda shunday)
-const socketPath = process.env.DOCKER_SOCKET || '/var/run/docker.sock';
-const docker = new Docker({ socketPath: socketPath });
+// Dockerode o'zi avtomatik ravishda DOCKER_HOST yoki standard socket yo'llarini aniqlaydi
+const docker = new Docker();
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-wss.on('connection', async (ws) => {
-    console.log('Yangi foydalanuvchi ulandi');
+wss.on('connection', async (ws, req) => {
+    const startMs = Date.now();
+    const clientIp = req.socket.remoteAddress || "Noma'lum IP";
+    console.log(`\n[+] Yangi ulanish: ${clientIp} | Konteyner tayyorlanmoqda...`);
     let container;
     
     try {
+        // Image mavjudligini tekshirish va agar yo'q bo'lsa pull qilish
+        const images = await docker.listImages({ filters: { reference: ['alpine'] } });
+        if (images.length === 0) {
+            console.log("[!] 'alpine' image topilmadi. Yuklab olinmoqda...");
+            await new Promise((resolve, reject) => {
+                docker.pull('alpine', (err, stream) => {
+                    if (err) return reject(err);
+                    docker.modem.followProgress(stream, (err, res) => err ? reject(err) : resolve(res));
+                });
+            });
+            console.log("[+] 'alpine' muvaffaqiyatli yuklandi.");
+        }
+
         // Yangi izolyatsiya qilingan yengil Alpine konteynerini yaratish
-        // (Xavfsizlik va o'quv muhiti uchun)
         container = await docker.createContainer({
-            Image: 'alpine', // Eng yengil va tezkor linux distributivi
+            Image: 'alpine',
             Tty: true,
             Cmd: ['/bin/sh'],
             OpenStdin: true,
@@ -31,23 +44,42 @@ wss.on('connection', async (ws) => {
 
         await container.start();
 
+        const tookMs = Date.now() - startMs;
+        console.log(`[+] Konteyner muvaffaqiyatli ishga tushdi!
+    -> ID:    ${container.id.substring(0, 12)}
+    -> User:  root (Faqatgina konteyner ichida, xavfsiz holatda)
+    -> Perms: Standart Docker izolatsiyasi (Fayl tizimi va tarmoq yopiq)
+    -> Vaqt:  ${tookMs}ms`);
+
         // Konteyner terminaliga ulanish
         const stream = await container.attach({
              stream: true, 
              stdin: true, 
              stdout: true, 
-             stderr: true 
+             stderr: true,
+             hijack: true
         });
 
         // Brauzerdan kelgan (Xterm.js) klaviatura tugmalari bosilishini konteynerga yuborish
         ws.on('message', (msg) => {
-            stream.write(msg);
+            const data = msg.toString();
+            // Maxsus resize signalini tekshirish (agar yuborilgan bo'lsa)
+            if (data.startsWith('{"resize":')) {
+                try {
+                    const { cols, rows } = JSON.parse(data).resize;
+                    container.resize({ w: cols, h: rows }).catch(e => console.error("Resize error:", e));
+                } catch (e) {}
+            } else {
+                stream.write(msg);
+            }
         });
 
         // Konteynerdan chiqayotgan ma'lumotlarni brauzerga websocket orqali qaytarish
         stream.on('data', (chunk) => {
             if (ws.readyState === WebSocket.OPEN) {
-                ws.send(chunk.toString('utf8'));
+                // Tozalash: Agar Docker ba'zida headerlarni yuborsa (demux qilinmagan bo'lsa)
+                // Lekin Tty: true bo'lsa, bu shart emas. Shunday bo'lsa ham xatolikni oldini olamiz.
+                ws.send(chunk);
             }
         });
 
